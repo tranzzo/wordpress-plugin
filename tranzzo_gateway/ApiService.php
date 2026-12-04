@@ -451,6 +451,41 @@ class ApiService
     }
 
     /**
+     * Splits an order line total into unit prices for `products[]`: TRANZZO reads
+     * `products[].amount` as the price of ONE unit and multiplies it by `qty`.
+     *
+     * When the total divides evenly (e.g. 2800 / 8), returns one part: [[350.0, 8]].
+     * Otherwise (e.g. 1000 / 3 after a discount) returns two parts whose sum is exact:
+     * [[333.33, 2], [333.34, 1]], so that sum(amount * qty) still equals the line total.
+     *
+     * @param float|string $lineTotal total of the order line, all units together
+     * @param int|float $qty number of units
+     *
+     * @return array list of [unitAmount (float), qty (int)]
+     */
+    static function splitLineTotal($lineTotal, $qty)
+    {
+        $qty = (int)$qty;
+        $totalMinor = (int)round(floatval($lineTotal) * 100);
+
+        if ($qty <= 1) {
+            return [[$totalMinor / 100, max(1, $qty)]];
+        }
+
+        $baseMinor = intdiv($totalMinor, $qty);
+        $remainder = $totalMinor - $baseMinor * $qty; // 0 <= $remainder < $qty
+
+        if ($remainder === 0) {
+            return [[$baseMinor / 100, $qty]];
+        }
+
+        return [
+            [$baseMinor / 100, $qty - $remainder],
+            [($baseMinor + 1) / 100, $remainder],
+        ];
+    }
+
+    /**
      * @param $data
      * @param string $flag
      * @param string $filename
