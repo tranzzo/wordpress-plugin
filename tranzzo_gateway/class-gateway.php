@@ -819,21 +819,28 @@ class My_Custom_Gateway extends WC_Payment_Gateway
         $products = [];
         foreach ($data_order["line_items"] as $item) {
           $product = new WC_Order_Item_Product($item);
-          $productFieldset = [
-                  "id" => strval($product->get_id()),
-                  "name" => $product->get_name(),
-                  "url" => $product->get_product()->get_permalink(),
-                  "currency" => $this->testMode ? "XTS" : $data_order["currency"],
-                  "amount" => ApiService::amountToDouble(
-                          $product->get_total()
-                  ),
-                  "qty" => $product->get_quantity(),
-          ];
-          if ($this->enableFiscalization) {
-            $productFieldset["unit"] = "pc";
-            $productFieldset["fiscalReceiptDelivery"] = "email";
+          // products[].amount is the price of one unit; get_total() is the whole line (after discounts).
+          $parts = ApiService::splitLineTotal(
+                  $product->get_total(),
+                  $product->get_quantity()
+          );
+          foreach ($parts as $index => $part) {
+            list($unitAmount, $qty) = $part;
+            $productFieldset = [
+                    // ids must be unique within the request, so the second part of a split line gets a suffix
+                    "id" => strval($product->get_id()) . ($index > 0 ? "-" . ($index + 1) : ""),
+                    "name" => $product->get_name(),
+                    "url" => $product->get_product()->get_permalink(),
+                    "currency" => $this->testMode ? "XTS" : $data_order["currency"],
+                    "amount" => $unitAmount,
+                    "qty" => $qty,
+            ];
+            if ($this->enableFiscalization) {
+              $productFieldset["unit"] = "pc";
+              $productFieldset["fiscalReceiptDelivery"] = "email";
+            }
+            $products[] = $productFieldset;
           }
-          $products[] = $productFieldset;
         }
 
         $apiService->setProducts($products);

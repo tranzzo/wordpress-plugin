@@ -1,0 +1,85 @@
+# Local WordPress + WooCommerce for developing and testing the TRANZZO plugin.
+#
+#   cp .env.example .env      # set WP_ADMIN_PASSWORD
+#   docker compose up -d      # first run installs WordPress + WooCommerce, activates the plugin
+#   docker compose logs -f setup
+#
+# Site:  ${WP_URL} (default http://localhost:8080), admin: ${WP_URL}/wp-admin
+# The plugin folder ./tranzzo_gateway is mounted live: edits apply without a restart.
+# Plugin log (WP_DEBUG is on): ./tranzzo_gateway/info.log; WordPress log: wp-content/debug.log in the container.
+#
+# Note: the TRANZZO API URL is set in code ($apiUrl in tranzzo_gateway/ApiService.php, production).
+# To send requests to another host, change it locally and do not commit it.
+#
+# Webhooks (server_url) need a public URL: start a tunnel to port ${WP_PORT},
+# set WP_URL in .env to the tunnel URL and run `docker compose up setup` again.
+#
+# Reset everything: docker compose down -v
+
+x-wp-env: &wp-env
+  WORDPRESS_DB_HOST: db
+  WORDPRESS_DB_NAME: wordpress
+  WORDPRESS_DB_USER: wordpress
+  WORDPRESS_DB_PASSWORD: wordpress
+  WORDPRESS_DEBUG: "1"
+  WORDPRESS_CONFIG_EXTRA: |
+    define('WP_DEBUG_LOG', true);
+    define('WP_DEBUG_DISPLAY', false);
+    define('WP_ENVIRONMENT_TYPE', 'local');
+
+services:
+  db:
+    image: mariadb:11.4
+    environment:
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wordpress
+      MARIADB_PASSWORD: wordpress
+      MARIADB_ROOT_PASSWORD: wordpress
+    volumes:
+      - db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  wordpress:
+    image: wordpress:7.1-php8.3-apache # current WooCommerce needs WordPress >= 7.0
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${WP_PORT:-8080}:80"
+    environment: *wp-env
+    volumes:
+      - wp:/var/www/html
+      - ./tranzzo_gateway:/var/www/html/wp-content/plugins/tranzzo_gateway
+
+  # One-off: installs WordPress and WooCommerce, activates the plugin, creates a test product.
+  # Safe to re-run: `docker compose up setup`.
+  setup:
+    image: wordpress:cli-php8.3
+    user: "33:33" # www-data of the wordpress image, so files in the shared volume stay writable
+    depends_on:
+      db:
+        condition: service_healthy
+      wordpress:
+        condition: service_started
+    environment:
+      <<: *wp-env
+      WP_URL: ${WP_URL:-http://localhost:8080}
+      WP_ADMIN_USER: ${WP_ADMIN_USER:-admin}
+      WP_ADMIN_PASSWORD: ${WP_ADMIN_PASSWORD:?set WP_ADMIN_PASSWORD in .env}
+      WP_ADMIN_EMAIL: ${WP_ADMIN_EMAIL:-admin@example.test}
+      WC_CURRENCY: ${WC_CURRENCY:-UAH}
+      WP_CLI_CACHE_DIR: /tmp/wp-cli-cache
+    volumes:
+      - wp:/var/www/html
+      - ./tranzzo_gateway:/var/www/html/wp-content/plugins/tranzzo_gateway
+      - ./docker/setup.sh:/setup.sh:ro
+    entrypoint: ["sh", "/setup.sh"]
+    restart: "no"
+
+volumes:
+  db:
+  wp:
